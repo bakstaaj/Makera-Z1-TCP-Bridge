@@ -19,6 +19,8 @@ namespace MakeraZ1TcpBridge
         private static readonly object LocalWriteLock = new object();
         private static bool stopping;
         private static bool debugLogging;
+        // Ignore stale Idle reports between short, back-to-back jog segments.
+        private static readonly TimeSpan JogProjectionGracePeriod = TimeSpan.FromSeconds(1);
         private static readonly object UploadSessionLock = new object();
         private static UploadSession activeUploadSession;
         private static HttpListener uploadListener;
@@ -40,6 +42,7 @@ namespace MakeraZ1TcpBridge
             public double[] Machine;
             public double[] ProjectedWork;
             public double[] ProjectedMachine;
+            public DateTime LastJogCommandUtc = DateTime.MinValue;
         }
 
         private sealed class SensorSnapshot
@@ -564,7 +567,6 @@ namespace MakeraZ1TcpBridge
             UploadSession uploadSession = null;
             try
             {
-                z1.ReceiveTimeout = 500;
                 z1.SendTimeout = 5000;
                 z1.Connect(config.Host, config.Port);
                 NetworkStream localStream = local.GetStream();
@@ -639,6 +641,8 @@ namespace MakeraZ1TcpBridge
                             UploadSession currentUpload;
                             lock (UploadSessionLock) currentUpload = activeUploadSession;
                             if (currentUpload != null && (currentUpload.Active || currentUpload.CommandActive)) continue;
+                            // Keep accessory diagnostics off the Z1 command path while a held jog is active.
+                            if (HasRecentJog(positions)) continue;
                             // Makera Studio keeps its diagnostics session active by
                             // polling this command about every 700 ms. Without it,
                             // accessory G-code can be acknowledged without changing
@@ -870,8 +874,16 @@ namespace MakeraZ1TcpBridge
             {
                 if (machineCoordinates) positions.ProjectedMachine = position;
                 else positions.ProjectedWork = position;
+                positions.LastJogCommandUtc = DateTime.UtcNow;
             }
             return true;
+        }
+
+        private static bool HasRecentJog(PositionSnapshot positions)
+        {
+            lock (positions.Sync)
+                return positions.LastJogCommandUtc != DateTime.MinValue &&
+                    DateTime.UtcNow - positions.LastJogCommandUtc < JogProjectionGracePeriod;
         }
 
         private static void UpdatePositions(PositionSnapshot positions, string message)
@@ -885,7 +897,9 @@ namespace MakeraZ1TcpBridge
             {
                 positions.Machine = machine;
                 positions.Work = work;
-                if (activeState == "Idle" || activeState == "Alarm" || activeState == "Hold")
+                bool jogRecentlyCommanded = positions.LastJogCommandUtc != DateTime.MinValue &&
+                    DateTime.UtcNow - positions.LastJogCommandUtc < JogProjectionGracePeriod;
+                if (activeState == "Alarm" || activeState == "Hold" || (activeState == "Idle" && !jogRecentlyCommanded))
                 {
                     positions.ProjectedMachine = (double[])machine.Clone();
                     positions.ProjectedWork = (double[])work.Clone();

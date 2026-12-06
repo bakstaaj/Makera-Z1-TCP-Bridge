@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $project = $PSScriptRoot
-$version = '0.3.19'
+$version = '0.3.20'
 $output = Join-Path $project "makera-z1-tcp-bridge-v$version.zip"
 $stage = Join-Path ([System.IO.Path]::GetTempPath()) "makera-z1-tcp-bridge-$([guid]::NewGuid().ToString('N'))"
 $include = @('MakeraZ1TcpBridge.exe', 'Program.cs', 'Build-Bridge.ps1', 'Package-Bridge.ps1', 'Install-Z1Bridge.ps1', 'Configure-Z1Bridge.ps1', 'Fix-ConfigureShortcut.ps1', 'Discover-Z1.ps1', 'Update-InstalledService.ps1', 'Uninstall-Z1Bridge.ps1', 'nssm.exe', 'NSSM-NOTICE.txt', 'README.md', 'screenshots')
