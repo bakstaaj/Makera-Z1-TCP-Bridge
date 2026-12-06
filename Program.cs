@@ -555,6 +555,11 @@ namespace MakeraZ1TcpBridge
             SortedDictionary<int, string> sessionSettings = new SortedDictionary<int, string>(config.GrblSettings);
             try { sessionSettings = BuildSessionSettings(config, ReadZ1ConfigText(config)); }
             catch (Exception ex) { Log("Could not read live /sd/config.txt; using YAML fallback profile: " + ex.Message); }
+            // The bridge forwards Z1 positions and offsets in millimeters. The
+            // Z1 does not expose GRBL $13, so advertise metric report units in
+            // the compatibility settings served to gSender; this is not sent
+            // to or written on the machine.
+            sessionSettings[13] = "0";
             TcpClient z1 = new TcpClient();
             UploadSession uploadSession = null;
             try

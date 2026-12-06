@@ -49,7 +49,7 @@ Get-Service MakeraZ1TcpBridge
 Restart-Service MakeraZ1TcpBridge
 ```
 
-The bridge downloads the Z1’s `/sd/config.txt` at connection time and saves a copy in `C:\makera_z1_tcp_bridge\config.txt` when available. The YAML `grbl-settings` block is used only as a fallback and is not written to the Z1.
+The bridge downloads the Z1’s `/sd/config.txt` at connection time and saves a copy in `C:\makera_z1_tcp_bridge\config.txt` when available. The YAML `grbl-settings` block is used only as a fallback and is not written to the Z1. The GRBL compatibility settings response always includes `$13=0` because the bridge reports Z1 positions and offsets in millimeters; this is a virtual report setting and is not written to the Z1.
 
 Set `rotary.installed: true` only when the optional A-axis module is attached, then restart the service and reconnect gSender. The module is not detected automatically.
 
