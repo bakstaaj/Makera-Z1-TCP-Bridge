@@ -8,7 +8,7 @@ This bridge supports the Makera Z1 protocol. It does not currently support other
 
 ## Quick start
 
-1. Download and extract the [v0.3.21 release package](https://github.com/bakstaaj/Makera-Z1-TCP-Bridge/releases/download/makera-z1-tcp-bridge-v0.3.21/makera-z1-tcp-bridge-v0.3.21.zip). Verify it with the adjacent `.sha256` file if desired.
+1. Download and extract the [v0.3.22 release package](https://github.com/bakstaaj/Makera-Z1-TCP-Bridge/releases/download/makera-z1-tcp-bridge-v0.3.22/makera-z1-tcp-bridge-v0.3.22.zip). Verify it with the adjacent `.sha256` file if desired.
 2. Open PowerShell **as Administrator**, change to the extracted folder, and run `Install-Z1Bridge.ps1`.
 3. Choose automatic discovery when prompted. The installer listens for Z1 beacons on UDP `3333`, then lets you select a detected machine. If discovery does not find one, enter its IP address and TCP port manually; the usual Z1 port is `2222`.
 4. In gSender, select **Ethernet** and connect to host `127.0.0.1`, port `2323`, using the GRBL profile.
@@ -79,6 +79,11 @@ Protocol translation is based on captured Makera Studio traffic and the publishe
 The ZIP includes the prebuilt bridge executable, NSSM service wrapper and notice, installer, bridge configuration UI, shortcut repair helper, Z1 discovery script, update/uninstall scripts, C# source, build/package scripts, README, and screenshot.
 
 ## Release notes
+
+### 0.3.22
+
+- Applies a conservative 100 ms minimum cadence when same-direction jog increments arrive together, reducing feed for batched segments while keeping their exact targets.
+- Published package: [makera-z1-tcp-bridge-v0.3.22.zip](https://github.com/bakstaaj/Makera-Z1-TCP-Bridge/releases/download/makera-z1-tcp-bridge-v0.3.22/makera-z1-tcp-bridge-v0.3.22.zip).
 
 ### 0.3.21
 

@@ -22,6 +22,9 @@ namespace MakeraZ1TcpBridge
         // Ignore stale Idle reports between short, back-to-back jog segments.
         private static readonly TimeSpan JogProjectionGracePeriod = TimeSpan.FromSeconds(1);
         private static readonly TimeSpan JogContinuousFeedWindow = TimeSpan.FromMilliseconds(350);
+        // Batched gSender increments can share a timestamp. Estimate their cadence
+        // conservatively so a same-timestamp burst does not retain the full jog feed.
+        private static readonly TimeSpan JogMinimumSegmentInterval = TimeSpan.FromMilliseconds(100);
         private static readonly object UploadSessionLock = new object();
         private static UploadSession activeUploadSession;
         private static HttpListener uploadListener;
@@ -888,7 +891,7 @@ namespace MakeraZ1TcpBridge
                 previousJogUtc != DateTime.MinValue)
             {
                 TimeSpan interval = commandTimeUtc - previousJogUtc;
-                if (interval.TotalMilliseconds >= 1 && interval <= JogContinuousFeedWindow)
+                if (interval >= TimeSpan.Zero && interval <= JogContinuousFeedWindow)
                 {
                     double distanceSquared = 0;
                     double previousDistanceSquared = 0;
@@ -904,7 +907,8 @@ namespace MakeraZ1TcpBridge
                     {
                         // Keep same-direction increments moving until the next segment arrives.
                         // This only lowers feed; the requested jog target and travel stay unchanged.
-                        double continuousFeedRate = Math.Sqrt(distanceSquared) / interval.TotalSeconds * 60 * 0.9;
+                        double estimatedIntervalSeconds = Math.Max(interval.TotalSeconds, JogMinimumSegmentInterval.TotalSeconds);
+                        double continuousFeedRate = Math.Sqrt(distanceSquared) / estimatedIntervalSeconds * 60 * 0.9;
                         if (continuousFeedRate > 0 && continuousFeedRate < feedRate)
                             feedRate = continuousFeedRate;
                     }
