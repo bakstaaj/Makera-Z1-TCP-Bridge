@@ -21,6 +21,7 @@ namespace MakeraZ1TcpBridge
         private static bool debugLogging;
         // Ignore stale Idle reports between short, back-to-back jog segments.
         private static readonly TimeSpan JogProjectionGracePeriod = TimeSpan.FromSeconds(1);
+        private static readonly TimeSpan JogContinuousFeedWindow = TimeSpan.FromMilliseconds(350);
         private static readonly object UploadSessionLock = new object();
         private static UploadSession activeUploadSession;
         private static HttpListener uploadListener;
@@ -43,6 +44,7 @@ namespace MakeraZ1TcpBridge
             public double[] ProjectedWork;
             public double[] ProjectedMachine;
             public DateTime LastJogCommandUtc = DateTime.MinValue;
+            public double[] LastJogDelta;
         }
 
         private sealed class SensorSnapshot
@@ -636,13 +638,19 @@ namespace MakeraZ1TcpBridge
                 {
                     try
                     {
-                        while (!done.WaitOne(700))
+                        DateTime nextDiagnosticUtc = DateTime.UtcNow.AddMilliseconds(700);
+                        while (!done.WaitOne(100))
                         {
                             UploadSession currentUpload;
                             lock (UploadSessionLock) currentUpload = activeUploadSession;
                             if (currentUpload != null && (currentUpload.Active || currentUpload.CommandActive)) continue;
-                            // Keep accessory diagnostics off the Z1 command path while a held jog is active.
-                            if (HasRecentJog(positions)) continue;
+                            if (HasRecentJog(positions))
+                            {
+                                // Sample position at 10 Hz while a held jog is active.
+                                SendPayload(z1Stream, new byte[] { 0xA1, (byte)'?' });
+                                continue;
+                            }
+                            if (DateTime.UtcNow < nextDiagnosticUtc) continue;
                             // Makera Studio keeps its diagnostics session active by
                             // polling this command about every 700 ms. Without it,
                             // accessory G-code can be acknowledged without changing
@@ -652,6 +660,7 @@ namespace MakeraZ1TcpBridge
                             payload[0] = 0xA2;
                             Buffer.BlockCopy(diagnosticCommand, 0, payload, 1, diagnosticCommand.Length);
                             SendPayload(z1Stream, payload);
+                            nextDiagnosticUtc = DateTime.UtcNow.AddMilliseconds(700);
                         }
                     }
                     catch (Exception ex)
@@ -851,13 +860,19 @@ namespace MakeraZ1TcpBridge
             if (!anyAxis) { error = "GRBL jog must specify at least one axis"; return false; }
 
             double[] position;
+            DateTime previousJogUtc;
+            double[] previousJogDelta;
             lock (positions.Sync)
             {
                 double[] reported = machineCoordinates ? positions.Machine : positions.Work;
                 double[] projected = machineCoordinates ? positions.ProjectedMachine : positions.ProjectedWork;
                 if (reported == null || reported.Length < 4) { error = "waiting for a live Z1 position report before jogging"; return false; }
                 position = (double[])(projected ?? reported).Clone();
+                previousJogUtc = positions.LastJogCommandUtc;
+                previousJogDelta = positions.LastJogDelta == null ? null : (double[])positions.LastJogDelta.Clone();
             }
+            DateTime commandTimeUtc = DateTime.UtcNow;
+            double[] jogDelta = new double[5];
             var words = new StringBuilder("G21 G90 G94 ");
             if (machineCoordinates) words.Append("G53 ");
             words.Append("G1");
@@ -865,8 +880,35 @@ namespace MakeraZ1TcpBridge
             {
                 if (!specified[axis]) continue;
                 double target = absolute ? requested[axis] : position[axis] + requested[axis];
+                jogDelta[axis] = target - position[axis];
                 position[axis] = target;
                 words.Append(' ').Append("XYZA"[axis]).Append(target.ToString("0.########", System.Globalization.CultureInfo.InvariantCulture));
+            }
+            if (!specified[3] && previousJogDelta != null && Math.Abs(previousJogDelta[3]) < 0.0000001 &&
+                previousJogUtc != DateTime.MinValue)
+            {
+                TimeSpan interval = commandTimeUtc - previousJogUtc;
+                if (interval.TotalMilliseconds >= 1 && interval <= JogContinuousFeedWindow)
+                {
+                    double distanceSquared = 0;
+                    double previousDistanceSquared = 0;
+                    double directionDot = 0;
+                    for (int axis = 0; axis < 3; axis++)
+                    {
+                        distanceSquared += jogDelta[axis] * jogDelta[axis];
+                        previousDistanceSquared += previousJogDelta[axis] * previousJogDelta[axis];
+                        directionDot += jogDelta[axis] * previousJogDelta[axis];
+                    }
+                    double directionScale = Math.Sqrt(distanceSquared * previousDistanceSquared);
+                    if (directionScale > 0 && directionDot >= directionScale * 0.7)
+                    {
+                        // Keep same-direction increments moving until the next segment arrives.
+                        // This only lowers feed; the requested jog target and travel stay unchanged.
+                        double continuousFeedRate = Math.Sqrt(distanceSquared) / interval.TotalSeconds * 60 * 0.9;
+                        if (continuousFeedRate > 0 && continuousFeedRate < feedRate)
+                            feedRate = continuousFeedRate;
+                    }
+                }
             }
             words.Append(" F").Append(feedRate.ToString("0.########", System.Globalization.CultureInfo.InvariantCulture));
             translated = words.ToString();
@@ -874,7 +916,8 @@ namespace MakeraZ1TcpBridge
             {
                 if (machineCoordinates) positions.ProjectedMachine = position;
                 else positions.ProjectedWork = position;
-                positions.LastJogCommandUtc = DateTime.UtcNow;
+                positions.LastJogCommandUtc = commandTimeUtc;
+                positions.LastJogDelta = jogDelta;
             }
             return true;
         }
@@ -1097,7 +1140,7 @@ namespace MakeraZ1TcpBridge
 
         private static void Log(string text)
         {
-            lock (LogLock) Console.WriteLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + text);
+            lock (LogLock) Console.WriteLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + text);
         }
 
         private static void Debug(string text)
